@@ -54,9 +54,13 @@ jobs:
           COUNTRIES: ${{ github.event_name == 'schedule' && 'austria,czech-republic,hungary' || inputs.countries }}
         working-directory: scripts
         run: |
+          # Geofabrik is occasionally unreachable from a runner for a few minutes; try each country a few times.
           for c in ${COUNTRIES//,/ }; do
-            python extract_country.py "$c" --out ../extra
-            df -h . | tail -1
+            for attempt in 1 2 3 4; do
+              python extract_country.py "$c" --out ../extra && break
+              [ "$attempt" = 4 ] && exit 1
+              echo "attempt $attempt for $c failed, waiting before the next one"; sleep 180
+            done
           done
       - name: Build snapshots
         run: python scripts/build_snapshots.py --out site --extra-dir extra --regions "${{ github.event_name == 'schedule' && 'all' || inputs.regions }}" ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
