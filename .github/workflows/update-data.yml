@@ -5,6 +5,10 @@ on:
     - cron: "17 3 * * 0"   # weekly, Sunday 03:17 UTC
   workflow_dispatch:
     inputs:
+      reuse_previous:
+        description: "Reuse tiles from the last published snapshot; only tiles missing there are downloaded"
+        type: boolean
+        default: false
       reuse_seed:
         description: "Reuse the tiles in seed/ instead of downloading them again (only missing tiles are downloaded)"
         type: boolean
@@ -29,7 +33,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Build snapshots
-        run: python scripts/build_snapshots.py --out site ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+        run: python scripts/build_snapshots.py --out site ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

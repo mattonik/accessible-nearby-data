@@ -14,8 +14,15 @@ import argparse, hashlib, json, math, os, sys, time, urllib.error, urllib.parse,
 OVERPASS = ["https://overpass-api.de/api/interpreter"]
 UA = "AccessibleNearbyData/1.0 (GitHub Actions snapshot build)"
 TILE = 0.5
-# Slovakia lies within 47.73-49.61 N, 16.83-22.57 E.
-SOUTH, NORTH, WEST, EAST = 47.5, 50.0, 16.5, 22.5
+# Tile ids are "<row>_<col>" counted from this origin and may be negative (west of 16.5 E / south of 47.5 N).
+ORIGIN_LAT, ORIGIN_LON = 47.5, 16.5
+# Regions to cover (south, west, north, east); every 0.5-degree tile touching one of them is built.
+REGIONS = {
+    "Slovakia": (47.73, 16.83, 49.61, 22.57),
+    "Vienna": (48.10, 16.18, 48.33, 16.58),
+    "Brno": (49.13, 16.50, 49.27, 16.72),
+    "Prague": (49.94, 14.22, 50.18, 14.71),
+}
 
 CATEGORIES = {
     "disabledParking": [
@@ -29,6 +36,16 @@ CATEGORIES = {
     "playground": ['node["leisure"="playground"]', 'way["leisure"="playground"]'],
     "toilet": ['node["amenity"="toilets"]', 'way["amenity"="toilets"]'],
 }
+
+
+def tiles_for_regions():
+    """(row, col) of every tile intersecting a region, sorted."""
+    out = set()
+    for south, west, north, east in REGIONS.values():
+        for r in range(math.floor((south - ORIGIN_LAT) / TILE), math.floor((north - ORIGIN_LAT) / TILE) + 1):
+            for c in range(math.floor((west - ORIGIN_LON) / TILE), math.floor((east - ORIGIN_LON) / TILE) + 1):
+                out.add((r, c))
+    return sorted(out)
 
 
 def log(*a):
@@ -105,51 +122,54 @@ def main():
     ap.add_argument("--out", default="site")
     ap.add_argument("--previous-url", default="")
     ap.add_argument("--attempts", type=int, default=8)
+    ap.add_argument("--reuse-previous", action="store_true", help="reuse tiles from the previously published snapshot instead of downloading them again; only tiles missing there are downloaded")
     ap.add_argument("--seed-dir", default="", help="directory with ready-made tile files (<row>_<col>.json); those tiles are reused instead of downloaded")
     args = ap.parse_args()
 
     os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
     tiles, failed = [], []
-    rows = int(round((NORTH - SOUTH) / TILE))
-    cols = int(round((EAST - WEST) / TILE))
-    for r in range(rows):
-        for c in range(cols):
-            s, w = SOUTH + r * TILE, WEST + c * TILE
-            n, e = s + TILE, w + TILE
-            tid = f"{r}_{c}"
-            path = f"tiles/{tid}.json"
-            bbox = f"{s},{w},{n},{e}"
-            log(f"tile {tid} ({bbox})")
-            seed_file = os.path.join(args.seed_dir, f"{tid}.json") if args.seed_dir else ""
-            spots, ok = [], True
-            seeded = bool(seed_file) and os.path.exists(seed_file)
-            if seeded:
-                with open(seed_file) as f:
-                    spots = json.load(f)
-                log("  reusing seed tile")
-            for cat, clauses in ({} if seeded else CATEGORIES).items():
-                els = query(bbox, clauses, args.attempts)
-                if els is None:
-                    ok = False
-                    break
-                spots += [x for x in (to_spot(cat, el) for el in els) if x]
-            if not ok:
-                prev = previous_tile(args.previous_url, path)
-                failed.append(tid)
-                if prev is None:
-                    log(f"  tile {tid}: failed and no previous copy, skipped")
-                    continue
-                log(f"  tile {tid}: failed, reusing previous snapshot")
-                spots = prev
-            spots = dedupe(spots)
-            if not spots:
+    for r, c in tiles_for_regions():
+        s, w = ORIGIN_LAT + r * TILE, ORIGIN_LON + c * TILE
+        n, e = s + TILE, w + TILE
+        tid = f"{r}_{c}"
+        path = f"tiles/{tid}.json"
+        bbox = f"{s},{w},{n},{e}"
+        log(f"tile {tid} ({bbox})")
+        seed_file = os.path.join(args.seed_dir, f"{tid}.json") if args.seed_dir else ""
+        spots, ok = [], True
+        seeded = bool(seed_file) and os.path.exists(seed_file)
+        if seeded:
+            with open(seed_file) as f:
+                spots = json.load(f)
+            log("  reusing seed tile")
+        elif args.reuse_previous:
+            prev = previous_tile(args.previous_url, path)
+            if prev is not None:
+                spots, seeded = prev, True
+                log("  reusing previously published tile")
+        for cat, clauses in ({} if seeded else CATEGORIES).items():
+            els = query(bbox, clauses, args.attempts)
+            if els is None:
+                ok = False
+                break
+            spots += [x for x in (to_spot(cat, el) for el in els) if x]
+        if not ok:
+            prev = previous_tile(args.previous_url, path)
+            failed.append(tid)
+            if prev is None:
+                log(f"  tile {tid}: failed and no previous copy, skipped")
                 continue
-            body = json.dumps(spots, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
-            with open(os.path.join(args.out, path), "wb") as f:
-                f.write(body)
-            tiles.append({"id": tid, "south": round(s, 4), "west": round(w, 4), "north": round(n, 4), "east": round(e, 4),
-                          "count": len(spots), "sha256": hashlib.sha256(body).hexdigest(), "path": path})
-            log(f"  {len(spots)} spots")
+            log(f"  tile {tid}: failed, reusing previous snapshot")
+            spots = prev
+        spots = dedupe(spots)
+        if not spots:
+            continue
+        body = json.dumps(spots, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+        with open(os.path.join(args.out, path), "wb") as f:
+            f.write(body)
+        tiles.append({"id": tid, "south": round(s, 4), "west": round(w, 4), "north": round(n, 4), "east": round(e, 4),
+                      "count": len(spots), "sha256": hashlib.sha256(body).hexdigest(), "path": path})
+        log(f"  {len(spots)} spots")
 
     manifest = {"version": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tileSize": TILE,
                 "attribution": "© OpenStreetMap contributors (ODbL)", "tiles": tiles}
