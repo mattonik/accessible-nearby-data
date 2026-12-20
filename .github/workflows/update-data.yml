@@ -13,6 +13,18 @@ on:
         description: "Reuse the tiles in seed/ instead of downloading them again (only missing tiles are downloaded)"
         type: boolean
         default: false
+      countries:
+        description: "Geofabrik countries to build, comma-separated (see COUNTRIES in scripts/extract_country.py); empty = none"
+        type: string
+        default: "austria,czech-republic"
+      regions:
+        description: "Overpass regions to download: 'all' (Slovakia), or 'none'"
+        type: string
+        default: "all"
+      publish:
+        description: "Deploy the result to GitHub Pages (turn off to test without touching the live data)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -32,14 +44,30 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install osmium
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq osmium-tool
+          pip install -q osmium
+      - name: Extract countries from Geofabrik
+        env:
+          COUNTRIES: ${{ github.event_name == 'schedule' && 'austria,czech-republic' || inputs.countries }}
+        working-directory: scripts
+        run: |
+          for c in ${COUNTRIES//,/ }; do
+            python extract_country.py "$c" --out ../extra
+            df -h . | tail -1
+          done
       - name: Build snapshots
-        run: python scripts/build_snapshots.py --out site ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
+        run: python scripts/build_snapshots.py --out site --extra-dir extra --regions "${{ github.event_name == 'schedule' && 'all' || inputs.regions }}" ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
       - uses: actions/upload-pages-artifact@v3
+        if: github.event_name == 'schedule' || inputs.publish
         with:
           path: site
 
   deploy:
     needs: build
+    if: github.event_name == 'schedule' || inputs.publish
     runs-on: ubuntu-latest
     environment:
       name: github-pages

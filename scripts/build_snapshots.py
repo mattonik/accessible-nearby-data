@@ -17,11 +17,10 @@ TILE = 0.5
 # Tile ids are "<row>_<col>" counted from this origin and may be negative (west of 16.5 E / south of 47.5 N).
 ORIGIN_LAT, ORIGIN_LON = 47.5, 16.5
 # Regions to cover (south, west, north, east); every 0.5-degree tile touching one of them is built.
+# These come from the Overpass API. Whole countries are built from Geofabrik extracts instead
+# (scripts/extract_country.py, passed in with --extra-dir), which is faster and far gentler on Overpass.
 REGIONS = {
     "Slovakia": (47.73, 16.83, 49.61, 22.57),
-    "Vienna": (48.10, 16.18, 48.33, 16.58),
-    "Brno": (49.13, 16.50, 49.27, 16.72),
-    "Prague": (49.94, 14.22, 50.18, 14.71),
 }
 
 CATEGORIES = {
@@ -38,10 +37,10 @@ CATEGORIES = {
 }
 
 
-def tiles_for_regions():
+def tiles_for_regions(regions=None):
     """(row, col) of every tile intersecting a region, sorted."""
     out = set()
-    for south, west, north, east in REGIONS.values():
+    for south, west, north, east in (REGIONS if regions is None else regions).values():
         for r in range(math.floor((south - ORIGIN_LAT) / TILE), math.floor((north - ORIGIN_LAT) / TILE) + 1):
             for c in range(math.floor((west - ORIGIN_LON) / TILE), math.floor((east - ORIGIN_LON) / TILE) + 1):
                 out.add((r, c))
@@ -124,11 +123,28 @@ def main():
     ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--reuse-previous", action="store_true", help="reuse tiles from the previously published snapshot instead of downloading them again; only tiles missing there are downloaded")
     ap.add_argument("--seed-dir", default="", help="directory with ready-made tile files (<row>_<col>.json); those tiles are reused instead of downloaded")
+    ap.add_argument("--extra-dir", default="", help="directory with tile files from extract_country.py; merged into the tiles (and tiles only found there are published as they are)")
+    ap.add_argument("--regions", default="all", help="comma-separated names from REGIONS to download from Overpass, or 'none' to publish only --extra-dir")
     args = ap.parse_args()
+
+    if args.regions == "all":
+        regions = REGIONS
+    elif args.regions == "none":
+        regions = {}
+    else:
+        regions = {name: REGIONS[name] for name in args.regions.split(",")}
+
+    extra = {}
+    if args.extra_dir and os.path.isdir(args.extra_dir):
+        for name in os.listdir(args.extra_dir):
+            if name.endswith(".json"):
+                with open(os.path.join(args.extra_dir, name)) as f:
+                    extra[name[:-5]] = json.load(f)
 
     os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
     tiles, failed = [], []
-    for r, c in tiles_for_regions():
+    overpass_tiles = set(tiles_for_regions(regions))
+    for r, c in sorted(overpass_tiles | {tuple(map(int, t.split("_"))) for t in extra}):
         s, w = round(ORIGIN_LAT + r * TILE, 4), round(ORIGIN_LON + c * TILE, 4)
         n, e = round(s + TILE, 4), round(w + TILE, 4)
         tid = f"{r}_{c}"
@@ -137,16 +153,20 @@ def main():
         log(f"tile {tid} ({bbox})")
         seed_file = os.path.join(args.seed_dir, f"{tid}.json") if args.seed_dir else ""
         spots, ok = [], True
-        seeded = bool(seed_file) and os.path.exists(seed_file)
+        from_overpass = (r, c) in overpass_tiles
+        # Tiles outside the Overpass regions are rebuilt from the extra data alone (nothing stale carried over).
+        seeded = from_overpass and bool(seed_file) and os.path.exists(seed_file)
         if seeded:
             with open(seed_file) as f:
                 spots = json.load(f)
             log("  reusing seed tile")
-        elif args.reuse_previous:
+        elif args.reuse_previous and from_overpass:
             prev = previous_tile(args.previous_url, path)
             if prev is not None:
                 spots, seeded = prev, True
                 log("  reusing previously published tile")
+        if not from_overpass:
+            seeded = True  # only the extra data (below) belongs in this tile
         for cat, clauses in ({} if seeded else CATEGORIES).items():
             els = query(bbox, clauses, args.attempts)
             if els is None:
@@ -161,6 +181,9 @@ def main():
                 continue
             log(f"  tile {tid}: failed, reusing previous snapshot")
             spots = prev
+        if tid in extra:
+            seen = {(x["category"], x["id"]) for x in spots}
+            spots += [x for x in extra[tid] if (x["category"], x["id"]) not in seen]
         spots = dedupe(spots)
         if not spots:
             continue
