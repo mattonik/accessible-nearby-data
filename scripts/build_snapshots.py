@@ -105,6 +105,7 @@ def main():
     ap.add_argument("--out", default="site")
     ap.add_argument("--previous-url", default="")
     ap.add_argument("--attempts", type=int, default=8)
+    ap.add_argument("--seed-dir", default="", help="directory with ready-made tile files (<row>_<col>.json); those tiles are reused instead of downloaded")
     args = ap.parse_args()
 
     os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
@@ -119,8 +120,14 @@ def main():
             path = f"tiles/{tid}.json"
             bbox = f"{s},{w},{n},{e}"
             log(f"tile {tid} ({bbox})")
+            seed_file = os.path.join(args.seed_dir, f"{tid}.json") if args.seed_dir else ""
             spots, ok = [], True
-            for cat, clauses in CATEGORIES.items():
+            seeded = bool(seed_file) and os.path.exists(seed_file)
+            if seeded:
+                with open(seed_file) as f:
+                    spots = json.load(f)
+                log("  reusing seed tile")
+            for cat, clauses in ({} if seeded else CATEGORIES).items():
                 els = query(bbox, clauses, args.attempts)
                 if els is None:
                     ok = False
