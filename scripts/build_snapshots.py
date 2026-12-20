@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""Builds the data snapshots the Accessible Nearby app downloads.
+
+Output (in --out, default ./site), published via GitHub Pages:
+  manifest.json            {"version", "generated", "tileSize", "tiles": [{"id","south","west","north","east","count","sha256","path"}]}
+  tiles/<row>_<col>.json   array of spots in the app's Spot JSON format
+
+Data: OpenStreetMap contributors (ODbL), downloaded from the public Overpass API in 0.5-degree tiles, one query
+per category. A tile whose download keeps failing falls back to its copy from the previously published
+snapshot (--previous-url), so one bad Overpass day doesn't empty a tile.
+"""
+import argparse, hashlib, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
+
+OVERPASS = ["https://overpass-api.de/api/interpreter"]
+UA = "AccessibleNearbyData/1.0 (GitHub Actions snapshot build)"
+TILE = 0.5
+# Slovakia lies within 47.73-49.61 N, 16.83-22.57 E.
+SOUTH, NORTH, WEST, EAST = 47.5, 50.0, 16.5, 22.5
+
+CATEGORIES = {
+    "disabledParking": [
+        'node["amenity"="parking_space"]["parking_space"="disabled"]',
+        'way["amenity"="parking_space"]["parking_space"="disabled"]',
+        'node["amenity"="parking"]["capacity:disabled"~"^[1-9]"]',
+        'way["amenity"="parking"]["capacity:disabled"~"^[1-9]"]',
+        'node["capacity:disabled"~"^[1-9]"]',
+        'way["capacity:disabled"~"^[1-9]"]',
+    ],
+    "playground": ['node["leisure"="playground"]', 'way["leisure"="playground"]'],
+    "toilet": ['node["amenity"="toilets"]', 'way["amenity"="toilets"]'],
+}
+
+
+def log(*a):
+    print(*a, flush=True)
+
+
+def query(bbox, clauses, attempts):
+    q = "[out:json][timeout:180];\n(\n" + "\n".join(f"  {c}({bbox});" for c in clauses) + "\n);\nout center;"
+    for attempt in range(attempts):
+        try:
+            req = urllib.request.Request(
+                OVERPASS[attempt % len(OVERPASS)] + "?" + urllib.parse.urlencode({"data": q}),
+                headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=240) as r:
+                d = json.load(r)
+            if "runtime error" in d.get("remark", ""):
+                raise RuntimeError(d["remark"][:80])
+            return d["elements"]
+        except Exception as e:  # noqa: BLE001 - any failure is retried
+            log(f"    retry {attempt + 1}/{attempts}: {str(e)[:80]}")
+            time.sleep(min(20 + 15 * attempt, 120))
+    return None
+
+
+def dist_m(a, b, c, d):
+    return math.hypot((a - c) * 111320, (b - d) * 111320 * math.cos(math.radians(a)))
+
+
+def to_spot(category, e):
+    t = e.get("tags", {})
+    lat = e.get("lat", e.get("center", {}).get("lat"))
+    lon = e.get("lon", e.get("center", {}).get("lon"))
+    if lat is None or lon is None:
+        return None
+    cap = t.get("capacity:disabled", "")
+    if category == "disabledParking" and not (t.get("parking_space") == "disabled" or (cap.isdigit() and int(cap) > 0)):
+        return None
+    s = {"id": e["id"], "category": category, "latitude": round(lat, 6), "longitude": round(lon, 6),
+         "name": t.get("name"), "capacity": int(cap) if cap.isdigit() else None, "street": t.get("addr:street")}
+    if t.get("wheelchair") in ("yes", "limited", "no"):
+        s["wheelchairAccessible"] = t["wheelchair"]
+    if "changing_table" in t:
+        s["hasChangingTable"] = t["changing_table"] == "yes"
+    return s
+
+
+def dedupe(spots):
+    """Individually mapped parking spaces within 8 m of each other collapse to one entry."""
+    out, grid = [], {}
+    for s in sorted(spots, key=lambda s: s["id"]):
+        key = (int(s["latitude"] * 200), int(s["longitude"] * 200))
+        if s["category"] == "disabledParking":
+            near = any(o["category"] == "disabledParking" and dist_m(s["latitude"], s["longitude"], o["latitude"], o["longitude"]) < 8
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1) for o in grid.get((key[0] + dx, key[1] + dy), []))
+            if near:
+                continue
+        out.append(s)
+        grid.setdefault(key, []).append(s)
+    return out
+
+
+def previous_tile(prev_url, path):
+    if not prev_url:
+        return None
+    try:
+        with urllib.request.urlopen(f"{prev_url.rstrip('/')}/{path}", timeout=60) as r:
+            return json.load(r)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--out", default="site")
+    ap.add_argument("--previous-url", default="")
+    ap.add_argument("--attempts", type=int, default=8)
+    args = ap.parse_args()
+
+    os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
+    tiles, failed = [], []
+    rows = int(round((NORTH - SOUTH) / TILE))
+    cols = int(round((EAST - WEST) / TILE))
+    for r in range(rows):
+        for c in range(cols):
+            s, w = SOUTH + r * TILE, WEST + c * TILE
+            n, e = s + TILE, w + TILE
+            tid = f"{r}_{c}"
+            path = f"tiles/{tid}.json"
+            bbox = f"{s},{w},{n},{e}"
+            log(f"tile {tid} ({bbox})")
+            spots, ok = [], True
+            for cat, clauses in CATEGORIES.items():
+                els = query(bbox, clauses, args.attempts)
+                if els is None:
+                    ok = False
+                    break
+                spots += [x for x in (to_spot(cat, el) for el in els) if x]
+            if not ok:
+                prev = previous_tile(args.previous_url, path)
+                failed.append(tid)
+                if prev is None:
+                    log(f"  tile {tid}: failed and no previous copy, skipped")
+                    continue
+                log(f"  tile {tid}: failed, reusing previous snapshot")
+                spots = prev
+            spots = dedupe(spots)
+            if not spots:
+                continue
+            body = json.dumps(spots, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode()
+            with open(os.path.join(args.out, path), "wb") as f:
+                f.write(body)
+            tiles.append({"id": tid, "south": round(s, 4), "west": round(w, 4), "north": round(n, 4), "east": round(e, 4),
+                          "count": len(spots), "sha256": hashlib.sha256(body).hexdigest(), "path": path})
+            log(f"  {len(spots)} spots")
+
+    manifest = {"version": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tileSize": TILE,
+                "attribution": "© OpenStreetMap contributors (ODbL)", "tiles": tiles}
+    with open(os.path.join(args.out, "manifest.json"), "w") as f:
+        json.dump(manifest, f, indent=1)
+    with open(os.path.join(args.out, "index.html"), "w") as f:
+        f.write("<!doctype html><title>Accessible Nearby data</title><p>Data snapshots for the Accessible Nearby app. "
+                "<a href='manifest.json'>manifest.json</a>. © OpenStreetMap contributors (ODbL).")
+    log(f"{len(tiles)} tiles, {sum(t['count'] for t in tiles)} spots, failed tiles: {failed or 'none'}")
+    if len(failed) > len(tiles) // 2:
+        sys.exit("too many failed tiles, not publishing")
+
+
+if __name__ == "__main__":
+    main()
