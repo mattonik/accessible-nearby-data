@@ -30,17 +30,9 @@ FILTERS = ["leisure=playground", "amenity=toilets", "parking_space=disabled", "c
 def download(country, dest):
     url = f"https://download.geofabrik.de/{COUNTRIES[country]}-latest.osm.pbf"
     log(f"downloading {url}")
-    for attempt in range(5):
-        try:
-            req = urllib.request.Request(url, headers={"User-Agent": UA})
-            with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-                shutil.copyfileobj(r, f, length=1 << 20)
-            break
-        except OSError as e:  # includes URLError and timeouts; the runner's network is occasionally flaky
-            log(f"  download failed ({e}), retry {attempt + 1}/5")
-            if attempt == 4:
-                raise
-            time.sleep(15 * (attempt + 1))
+    # curl over IPv4: the Actions runners sometimes fail to reach Geofabrik over IPv6 ("Network is unreachable").
+    subprocess.run(["curl", "-4", "-fL", "--retry", "6", "--retry-delay", "20", "--retry-all-errors",
+                    "-A", UA, "-o", dest, url], check=True)
     log(f"  {os.path.getsize(dest) / 1e6:.0f} MB")
 
 
