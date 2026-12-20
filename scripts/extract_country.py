@@ -100,7 +100,16 @@ def write_tiles(spots, out_dir):
         unique = {(s["category"], s["id"]): s for s in items}.values()
         with open(path, "w") as f:
             json.dump(sorted(unique, key=lambda s: s["id"]), f, ensure_ascii=False, separators=(",", ":"))
-    return len(buckets)
+    return sorted(buckets)
+
+
+def record_country(country, tile_ids, out_dir):
+    """Remember which tiles a country touches (build_snapshots.py turns this into per-region manifests)."""
+    path = os.path.join(out_dir, "_countries.json")
+    known = json.load(open(path)) if os.path.exists(path) else {}
+    known[country] = sorted(set(known.get(country, [])) | set(tile_ids))
+    with open(path, "w") as f:
+        json.dump(known, f)
 
 
 def main():
@@ -123,7 +132,10 @@ def main():
             filtered = os.path.join(tmp, "filtered.osm.pbf")
             prefilter(src, filtered)
         spots = dedupe(extract(filtered))
-    tiles = write_tiles(spots, args.out)
+    tile_ids = write_tiles(spots, args.out)
+    tiles = len(tile_ids)
+    if args.country:
+        record_country(args.country, tile_ids, args.out)
     counts = {}
     for s in spots:
         counts[s["category"]] = counts.get(s["category"], 0) + 1
