@@ -9,7 +9,7 @@ Data: OpenStreetMap contributors (ODbL), downloaded from the public Overpass API
 per category. A tile whose download keeps failing falls back to its copy from the previously published
 snapshot (--previous-url), so one bad Overpass day doesn't empty a tile.
 """
-import argparse, hashlib, json, math, os, sys, time, urllib.error, urllib.parse, urllib.request
+import argparse, hashlib, json, math, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 
 OVERPASS = ["https://overpass-api.de/api/interpreter"]
 UA = "AccessibleNearbyData/1.0 (GitHub Actions snapshot build)"
@@ -22,6 +22,9 @@ ORIGIN_LAT, ORIGIN_LON = 47.5, 16.5
 REGIONS = {
     "Slovakia": (47.73, 16.83, 49.61, 22.57),
 }
+# Display names of the regions listed in index.json (ids are the Geofabrik names / lower-cased REGIONS keys).
+REGION_NAMES = {"slovakia": "Slovakia", "austria": "Austria", "czech-republic": "Czechia", "hungary": "Hungary",
+                "poland": "Poland", "liechtenstein": "Liechtenstein", "luxembourg": "Luxembourg"}
 
 CATEGORIES = {
     "disabledParking": [
@@ -116,6 +119,31 @@ def previous_tile(prev_url, path):
         return None
 
 
+def write_regions(out, manifest, overpass_groups, country_tiles):
+    """index.json lists the regions (with bounding boxes); regions/<id>.json is a manifest of just its tiles.
+    Apps read the small index, then only the manifests of regions near them. Tiles on a border belong to both."""
+    by_id = {t["id"]: t for t in manifest["tiles"]}
+    groups = {k: set(v) for k, v in overpass_groups.items()}
+    for name, ids in country_tiles.items():
+        groups.setdefault(name, set()).update(ids)
+    os.makedirs(os.path.join(out, "regions"), exist_ok=True)
+    regions = []
+    for rid, ids in sorted(groups.items()):
+        tiles = [by_id[i] for i in sorted(ids) if i in by_id]
+        if not tiles:
+            continue
+        with open(os.path.join(out, "regions", f"{rid}.json"), "w") as f:
+            json.dump({"version": 1, "generated": manifest["generated"], "tileSize": TILE, "tiles": tiles}, f, separators=(",", ":"))
+        regions.append({"id": rid, "name": REGION_NAMES.get(rid, rid), "manifest": f"regions/{rid}.json",
+                        "south": min(t["south"] for t in tiles), "west": min(t["west"] for t in tiles),
+                        "north": max(t["north"] for t in tiles), "east": max(t["east"] for t in tiles),
+                        "tiles": len(tiles), "spots": sum(t["count"] for t in tiles)})
+    with open(os.path.join(out, "index.json"), "w") as f:
+        json.dump({"version": 2, "generated": manifest["generated"], "attribution": manifest["attribution"],
+                   "regions": regions}, f, indent=1)
+    log("regions: " + ", ".join(f"{r['id']} ({r['tiles']} tiles)" for r in regions))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="site")
@@ -134,12 +162,15 @@ def main():
     else:
         regions = {name: REGIONS[name] for name in args.regions.split(",")}
 
-    extra = {}
+    extra, country_tiles = {}, {}
     if args.extra_dir and os.path.isdir(args.extra_dir):
         for name in os.listdir(args.extra_dir):
-            if name.endswith(".json"):
+            if re.fullmatch(r"-?\d+_-?\d+\.json", name):
                 with open(os.path.join(args.extra_dir, name)) as f:
                     extra[name[:-5]] = json.load(f)
+        if os.path.exists(os.path.join(args.extra_dir, "_countries.json")):
+            with open(os.path.join(args.extra_dir, "_countries.json")) as f:
+                country_tiles = json.load(f)
 
     os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
     tiles, failed = [], []
@@ -196,8 +227,9 @@ def main():
 
     manifest = {"version": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tileSize": TILE,
                 "attribution": "© OpenStreetMap contributors (ODbL)", "tiles": tiles}
-    with open(os.path.join(args.out, "manifest.json"), "w") as f:
+    with open(os.path.join(args.out, "manifest.json"), "w") as f:  # all tiles; what app builds before regions read
         json.dump(manifest, f, indent=1)
+    write_regions(args.out, manifest, {"slovakia": {f"{r}_{c}" for r, c in overpass_tiles}} if overpass_tiles else {}, country_tiles)
     with open(os.path.join(args.out, "index.html"), "w") as f:
         f.write("<!doctype html><title>Accessible Nearby data</title><p>Data snapshots for the Accessible Nearby app. "
                 "<a href='manifest.json'>manifest.json</a>. © OpenStreetMap contributors (ODbL).")

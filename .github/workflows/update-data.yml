@@ -16,7 +16,7 @@ on:
       countries:
         description: "Geofabrik countries to build, comma-separated (see COUNTRIES in scripts/extract_country.py); empty = none"
         type: string
-        default: "austria,czech-republic"
+        default: "austria,czech-republic,hungary"
       regions:
         description: "Overpass regions to download: 'all' (Slovakia), or 'none'"
         type: string
@@ -51,7 +51,7 @@ jobs:
           pip install -q osmium
       - name: Extract countries from Geofabrik
         env:
-          COUNTRIES: ${{ github.event_name == 'schedule' && 'austria,czech-republic' || inputs.countries }}
+          COUNTRIES: ${{ github.event_name == 'schedule' && 'austria,czech-republic,hungary' || inputs.countries }}
         working-directory: scripts
         run: |
           for c in ${COUNTRIES//,/ }; do
