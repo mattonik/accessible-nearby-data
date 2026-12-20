@@ -8,7 +8,7 @@ Needs `osmium` (osmium-tool, for the tag pre-filter) and the `osmium` Python mod
 Tile files already present in --out are merged (union by category+id), so several countries can share
 border tiles. Spots use the same JSON shape and ids as build_snapshots.py (the OSM id of the node/way).
 """
-import argparse, json, math, os, shutil, subprocess, sys, tempfile, urllib.request
+import argparse, json, math, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
 from build_snapshots import ORIGIN_LAT, ORIGIN_LON, TILE, UA, dedupe, log, to_spot
 
@@ -30,9 +30,17 @@ FILTERS = ["leisure=playground", "amenity=toilets", "parking_space=disabled", "c
 def download(country, dest):
     url = f"https://download.geofabrik.de/{COUNTRIES[country]}-latest.osm.pbf"
     log(f"downloading {url}")
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
-        shutil.copyfileobj(r, f, length=1 << 20)
+    for attempt in range(5):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": UA})
+            with urllib.request.urlopen(req, timeout=120) as r, open(dest, "wb") as f:
+                shutil.copyfileobj(r, f, length=1 << 20)
+            break
+        except OSError as e:  # includes URLError and timeouts; the runner's network is occasionally flaky
+            log(f"  download failed ({e}), retry {attempt + 1}/5")
+            if attempt == 4:
+                raise
+            time.sleep(15 * (attempt + 1))
     log(f"  {os.path.getsize(dest) / 1e6:.0f} MB")
 
 
