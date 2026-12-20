@@ -121,7 +121,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="site")
     ap.add_argument("--previous-url", default="")
-    ap.add_argument("--attempts", type=int, default=8)
+    ap.add_argument("--attempts", type=int, default=3)
     ap.add_argument("--reuse-previous", action="store_true", help="reuse tiles from the previously published snapshot instead of downloading them again; only tiles missing there are downloaded")
     ap.add_argument("--seed-dir", default="", help="directory with ready-made tile files (<row>_<col>.json); those tiles are reused instead of downloaded")
     args = ap.parse_args()
