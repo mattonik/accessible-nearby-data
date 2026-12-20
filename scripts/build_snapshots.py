@@ -129,8 +129,8 @@ def main():
     os.makedirs(os.path.join(args.out, "tiles"), exist_ok=True)
     tiles, failed = [], []
     for r, c in tiles_for_regions():
-        s, w = ORIGIN_LAT + r * TILE, ORIGIN_LON + c * TILE
-        n, e = s + TILE, w + TILE
+        s, w = round(ORIGIN_LAT + r * TILE, 4), round(ORIGIN_LON + c * TILE, 4)
+        n, e = round(s + TILE, 4), round(w + TILE, 4)
         tid = f"{r}_{c}"
         path = f"tiles/{tid}.json"
         bbox = f"{s},{w},{n},{e}"
