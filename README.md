@@ -18,3 +18,6 @@ Data © OpenStreetMap contributors, available under the [ODbL](https://www.opens
 - `regions/<id>.json` – manifest of one region's tiles (`id`, bounds, `count`, `sha256`, `path`). Tiles on a border appear in both regions.
 - `tiles/<row>_<col>.json` – the spots of one 0.5° tile.
 - `manifest.json` – every tile in one file; kept for app builds that predate `index.json`.
+
+## Official open data
+`scripts/import_official.py` adds points from official open-data sets on top of the OSM tiles. Currently: **Praha-ztp**, the public ZTP/P parking spaces published by IPR Praha / TSK (CC BY 4.0, shown in the app as "© IPR Praha"). Points within 25 m of an OSM accessible-parking spot are dropped (OSM wins); the rest are added with ids from 10^15 upwards so they never collide with OSM ids.
