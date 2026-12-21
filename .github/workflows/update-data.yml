@@ -62,6 +62,14 @@ jobs:
               echo "attempt $attempt for $c failed, waiting before the next one"; sleep 180
             done
           done
+      - name: Add official open data
+        env:
+          COUNTRIES: ${{ github.event_name == 'schedule' && 'austria,czech-republic,hungary' || inputs.countries }}
+        working-directory: scripts
+        run: |
+          case ",$COUNTRIES," in
+            *,czech-republic,*) python import_official.py praha-ztp --out ../extra ;;
+          esac
       - name: Build snapshots
         run: python scripts/build_snapshots.py --out site --extra-dir extra --regions "${{ github.event_name == 'schedule' && 'all' || inputs.regions }}" ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
       - uses: actions/upload-pages-artifact@v3

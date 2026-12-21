@@ -22,6 +22,7 @@ ORIGIN_LAT, ORIGIN_LON = 47.5, 16.5
 REGIONS = {
     "Slovakia": (47.73, 16.83, 49.61, 22.57),
 }
+ATTRIBUTION = "© OpenStreetMap contributors (ODbL); Praha: © IPR Praha (CC BY 4.0)"
 # Display names of the regions listed in index.json (ids are the Geofabrik names / lower-cased REGIONS keys).
 REGION_NAMES = {"slovakia": "Slovakia", "austria": "Austria", "czech-republic": "Czechia", "hungary": "Hungary",
                 "poland": "Poland", "liechtenstein": "Liechtenstein", "luxembourg": "Luxembourg"}
@@ -226,7 +227,7 @@ def main():
         log(f"  {len(spots)} spots")
 
     manifest = {"version": 1, "generated": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "tileSize": TILE,
-                "attribution": "© OpenStreetMap contributors (ODbL)", "tiles": tiles}
+                "attribution": ATTRIBUTION, "tiles": tiles}
     with open(os.path.join(args.out, "manifest.json"), "w") as f:  # all tiles; what app builds before regions read
         json.dump(manifest, f, indent=1)
     write_regions(args.out, manifest, {"slovakia": {f"{r}_{c}" for r, c in overpass_tiles}} if overpass_tiles else {}, country_tiles)
