@@ -10,6 +10,7 @@ border tiles. Spots use the same JSON shape and ids as build_snapshots.py (the O
 """
 import argparse, json, math, os, shutil, subprocess, sys, tempfile, time, urllib.request
 
+from add_streets import ROAD_TYPES
 from build_snapshots import ORIGIN_LAT, ORIGIN_LON, TILE, UA, dedupe, log, to_spot
 
 # Geofabrik path of every country we can build, relative to https://download.geofabrik.de/
@@ -39,6 +40,12 @@ def download(country, dest):
 def prefilter(src, dest):
     exprs = [f"{kind}/{f}" for f in FILTERS for kind in ("n", "w")]
     subprocess.run(["osmium", "tags-filter", src, *exprs, "-o", dest, "--overwrite"], check=True)
+
+
+def extract_roads(src, dest):
+    """Keeps the country's roads next to the tiles; add_streets.py takes the nearest street's name from them."""
+    os.makedirs(os.path.dirname(dest) or ".", exist_ok=True)
+    subprocess.run(["osmium", "tags-filter", src, "w/highway=" + ",".join(ROAD_TYPES), "-o", dest, "--overwrite"], check=True)
 
 
 def categories(tags):
@@ -131,6 +138,8 @@ def main():
         if not args.prefiltered:
             filtered = os.path.join(tmp, "filtered.osm.pbf")
             prefilter(src, filtered)
+            if args.country:
+                extract_roads(src, os.path.join(args.out, f"_roads_{args.country}.osm.pbf"))
         spots = dedupe(extract(filtered))
     tile_ids = write_tiles(spots, args.out)
     tiles = len(tile_ids)

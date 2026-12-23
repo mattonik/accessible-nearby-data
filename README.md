@@ -19,6 +19,7 @@ Objects tagged `access=private`, `no` or `residents` are left out: the public ca
 After changing these rules, publish with a full run (`reuse_previous` off): reused tiles keep whatever was published before.
 
 ## Published files
+- `street` in a spot is its mapped address, or else the nearest named street within 100 m (`scripts/add_streets.py`).
 - `index.json` – list of regions (id, name, bounding box, tile and spot counts, manifest path). Apps read this first.
 - `regions/<id>.json` – manifest of one region's tiles (`id`, bounds, `count`, `sha256`, `path`). Tiles on a border appear in both regions.
 - `tiles/<row>_<col>.json` – the spots of one 0.5° tile.
