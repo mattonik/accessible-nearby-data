@@ -77,8 +77,21 @@ def dist_m(a, b, c, d):
     return math.hypot((a - c) * 111320, (b - d) * 111320 * math.cos(math.radians(a)))
 
 
+def usable_access(category, t):
+    """"customers" for places reserved for customers, None for ordinary ones, False for places the public can't use.
+    A blanket access=no/private is overridden when the same object explicitly allows disabled people to park."""
+    access = t.get("access")
+    if access in ("private", "no", "residents"):
+        exempt = category == "disabledParking" and any(t.get(k) in ("yes", "designated") for k in ("disabled", "access:disabled"))
+        return None if exempt else False
+    return "customers" if access == "customers" else None
+
+
 def to_spot(category, e):
     t = e.get("tags", {})
+    access = usable_access(category, t)
+    if access is False:
+        return None
     lat = e.get("lat", e.get("center", {}).get("lat"))
     lon = e.get("lon", e.get("center", {}).get("lon"))
     if lat is None or lon is None:
@@ -90,6 +103,8 @@ def to_spot(category, e):
          "name": t.get("name"), "capacity": int(cap) if cap.isdigit() else None, "street": t.get("addr:street")}
     if t.get("wheelchair") in ("yes", "limited", "no"):
         s["wheelchairAccessible"] = t["wheelchair"]
+    if access:
+        s["access"] = access
     if "changing_table" in t:
         s["hasChangingTable"] = t["changing_table"] == "yes"
     return s
