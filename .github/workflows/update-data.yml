@@ -70,6 +70,10 @@ jobs:
           case ",$COUNTRIES," in
             *,czech-republic,*) python import_official.py praha-ztp --out ../extra ;;
           esac
+      - name: Add nearest street names
+        working-directory: scripts
+        run: |
+          if ls ../extra/_roads_*.osm.pbf >/dev/null 2>&1; then python add_streets.py --out ../extra; fi
       - name: Build snapshots
         run: python scripts/build_snapshots.py --out site --extra-dir extra --regions "${{ github.event_name == 'schedule' && 'none' || inputs.regions }}" ${{ inputs.reuse_seed && '--seed-dir seed' || '' }} ${{ inputs.reuse_previous && '--reuse-previous' || '' }} --previous-url "https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}"
       - uses: actions/upload-pages-artifact@v3
