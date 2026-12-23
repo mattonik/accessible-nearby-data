@@ -1,0 +1,3 @@
+report/
+*.osm.pbf
+__pycache__/
