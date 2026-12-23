@@ -13,6 +13,11 @@ To test a change without touching the live data, run the workflow with *publish*
 
 Data © OpenStreetMap contributors, available under the [ODbL](https://www.openstreetmap.org/copyright).
 
+## Access rules
+Objects tagged `access=private`, `no` or `residents` are left out: the public can't use them. A parking space is kept if it also says `disabled=yes|designated` or `access:disabled=yes|designated`. `access=customers` places are kept and marked with `"access": "customers"`. The app applies the same rules when it falls back to Overpass.
+
+After changing these rules, publish with a full run (`reuse_previous` off): reused tiles keep whatever was published before.
+
 ## Published files
 - `index.json` – list of regions (id, name, bounding box, tile and spot counts, manifest path). Apps read this first.
 - `regions/<id>.json` – manifest of one region's tiles (`id`, bounds, `count`, `sha256`, `path`). Tiles on a border appear in both regions.
