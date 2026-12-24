@@ -20,7 +20,13 @@ jobs:
           python-version: "3.12"
       - run: pip install -q osmium
       - name: Download Slovakia
-        run: curl -4 -fL --retry 6 --retry-delay 20 --retry-all-errors -o slovakia.osm.pbf https://download.geofabrik.de/europe/slovakia-latest.osm.pbf
+        run: |
+          # Geofabrik is occasionally unreachable from a runner for a few minutes; same waits as in update-data.yml.
+          for attempt in 1 2 3 4; do
+            curl -4 -fL --retry 6 --retry-delay 20 --retry-all-errors -o slovakia.osm.pbf https://download.geofabrik.de/europe/slovakia-latest.osm.pbf && break
+            [ "$attempt" = 4 ] && exit 1
+            echo "attempt $attempt failed, waiting before the next one"; sleep 180
+          done
       # --no-cities: this repository is public and the cities haven't agreed to reuse of their data yet.
       - name: Audit
         run: |
