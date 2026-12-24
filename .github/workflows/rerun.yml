@@ -1,0 +1,25 @@
+name: Rerun on another runner
+
+# Started by the "retry" job of the other workflows. A run can't rerun itself while it is still going, so this waits for it to end.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Run whose failed jobs should run again"
+        type: string
+        required: true
+
+permissions:
+  actions: write
+
+jobs:
+  rerun:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: repos/${{ github.repository }}/actions/runs/${{ inputs.run_id }}
+        run: |
+          until [ "$(gh api "$RUN" --jq .status)" = completed ]; do sleep 5; done
+          gh api -X POST "$RUN/rerun-failed-jobs"

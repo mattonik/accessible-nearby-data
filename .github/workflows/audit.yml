@@ -5,6 +5,11 @@ on:
   schedule:
     - cron: "41 5 * * 1"   # weekly, Monday 05:41 UTC
   workflow_dispatch:
+    inputs:
+      simulated_outages:
+        description: "Test the reruns: pretend that Geofabrik is unreachable in this many first attempts"
+        type: string
+        default: "0"
 
 permissions:
   contents: read
@@ -13,20 +18,21 @@ jobs:
   audit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    outputs:
+      geofabrik: ${{ steps.geofabrik.outputs.reachable }}
     steps:
       - uses: actions/checkout@v4
+      - name: Check that Geofabrik is reachable
+        id: geofabrik
+        env:
+          SIMULATED_OUTAGES: ${{ inputs.simulated_outages || '0' }}
+        run: bash scripts/check_geofabrik.sh
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
       - run: pip install -q osmium
       - name: Download Slovakia
-        run: |
-          # Geofabrik is occasionally unreachable from a runner for a few minutes; same waits as in update-data.yml.
-          for attempt in 1 2 3 4; do
-            curl -4 -fL --retry 6 --retry-delay 20 --retry-all-errors -o slovakia.osm.pbf https://download.geofabrik.de/europe/slovakia-latest.osm.pbf && break
-            [ "$attempt" = 4 ] && exit 1
-            echo "attempt $attempt failed, waiting before the next one"; sleep 180
-          done
+        run: curl -4 -fL --retry 6 --retry-delay 20 --retry-all-errors -o slovakia.osm.pbf https://download.geofabrik.de/europe/slovakia-latest.osm.pbf
       # --no-cities: this repository is public and the cities haven't agreed to reuse of their data yet.
       - name: Audit
         run: |
@@ -37,3 +43,15 @@ jobs:
           name: audit
           path: report
           retention-days: 30
+
+  # A rerun gets a new runner, usually in another place. At most five reruns.
+  retry:
+    needs: audit
+    if: failure() && needs.audit.outputs.geofabrik == 'no' && fromJSON(github.run_attempt) < 6
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run rerun.yml -R "${{ github.repository }}" --ref main -f run_id="${{ github.run_id }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
