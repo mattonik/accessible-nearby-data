@@ -13,6 +13,9 @@ To test a change without touching the live data, run the workflow with *publish*
 
 Data © OpenStreetMap contributors, available under the [ODbL](https://www.openstreetmap.org/copyright).
 
+## When Geofabrik is unreachable
+Some GitHub runners can't connect to Geofabrik, and waiting doesn't help. Both workflows check the connection first (`scripts/check_geofabrik.sh`). If it fails, `rerun.yml` reruns the failed jobs on a new runner, at most five times. If every attempt fails, the last published data stays online. To test this, run the audit by hand with `simulated_outages=2`.
+
 ## Access rules
 Objects tagged `access=private`, `no` or `residents` are left out: the public can't use them. A parking space is kept if it also says `disabled=yes|designated` or `access:disabled=yes|designated`. `access=customers` places are kept and marked with `"access": "customers"`. The app applies the same rules when it falls back to Overpass.
 
