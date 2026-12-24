@@ -27,3 +27,8 @@ After changing these rules, publish with a full run (`reuse_previous` off): reus
 
 ## Official open data
 `scripts/import_official.py` adds points from official open-data sets on top of the OSM tiles. Currently: **Praha-ztp**, the public ZTP/P parking spaces published by IPR Praha / TSK (CC BY 4.0, shown in the app as "© IPR Praha"). Points within 25 m of an OSM accessible-parking spot are dropped (OSM wins); the rest are added with ids from 10^15 upwards so they never collide with OSM ids.
+
+## Checking OpenStreetMap places
+`scripts/audit_osm.py` lists accessible-parking places in Slovakia that a person should look at; it never changes the published data. `.github/workflows/audit.yml` runs it every Monday without city data (summary in the run, `report.html` in its artifact).
+
+The comparison with city parking layers (Trenčín, Bratislava-Dúbravka, Podunajské Biskupice) runs only locally, because those cities haven't agreed to reuse yet: `python scripts/audit_osm.py --pbf slovakia-latest.osm.pbf --out report`. Don't commit or publish that report.

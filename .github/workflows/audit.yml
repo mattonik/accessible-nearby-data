@@ -1,0 +1,33 @@
+name: Audit OpenStreetMap places
+
+# Lists places a person should look at. It publishes nothing and is separate from update-data.yml, so it can't break it.
+on:
+  schedule:
+    - cron: "41 5 * * 1"   # weekly, Monday 05:41 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -q osmium
+      - name: Download Slovakia
+        run: curl -4 -fL --retry 6 --retry-delay 20 --retry-all-errors -o slovakia.osm.pbf https://download.geofabrik.de/europe/slovakia-latest.osm.pbf
+      # --no-cities: this repository is public and the cities haven't agreed to reuse of their data yet.
+      - name: Audit
+        run: |
+          python scripts/audit_osm.py --pbf slovakia.osm.pbf --out report --no-cities
+          cat report/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audit
+          path: report
+          retention-days: 30
